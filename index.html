@@ -4,54 +4,158 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Test Store · SumUp Sandbox</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/styles.css">
 </head>
-<body>
+<body class="shop">
   <div class="sandbox">SANDBOX — test store, no real money is charged</div>
-  <header>
-    <a class="logo" href="/">Test Store</a>
-    <a class="cart-link" href="/checkout.html">Cart (<span id="count">0</span>)</a>
+
+  <header class="topbar">
+    <a class="logo" href="/">Test<span>Store</span></a>
+    <a class="cart-btn" href="/checkout.html" aria-label="Cart">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>
+      <span class="badge-count" id="count">0</span>
+    </a>
   </header>
-  <main>
-    <div class="grid" id="products">Loading products…</div>
+
+  <section class="hero">
+    <p class="eyebrow">Winter collection · 2026</p>
+    <h1>Small things,<br>made with care.</h1>
+    <p class="lead">Everyday goods for calm, organised days. Free shipping on orders over 30 €.</p>
+    <a href="#products" class="hero-cta">Shop now</a>
+  </section>
+
+  <main id="products-section">
+    <div class="filters" id="filters"></div>
+    <div class="product-grid" id="products"><p class="hint">Loading products…</p></div>
   </main>
+
+  <footer class="site-footer">Payments by SumUp · Sandbox test environment</footer>
+
+  <div class="toast" id="toast" role="status"></div>
 
   <script>
     const CART_KEY = "sumup-test-cart";
     const getCart = () => { try { return JSON.parse(localStorage.getItem(CART_KEY)) || {}; } catch { return {}; } };
     const saveCart = (c) => { try { localStorage.setItem(CART_KEY, JSON.stringify(c)); } catch {} };
-    const updateCount = () => {
-      document.getElementById("count").textContent = Object.values(getCart()).reduce((a, b) => a + b, 0);
-    };
+    const $ = (id) => document.getElementById(id);
 
-    async function load() {
-      const { products, currency } = await fetch("/api/products").then((r) => r.json());
-      const fmt = new Intl.NumberFormat("en-IE", { style: "currency", currency });
-      const box = document.getElementById("products");
+    function updateCount() {
+      const n = Object.values(getCart()).reduce((a, b) => a + b, 0);
+      const el = $("count");
+      el.textContent = n;
+      el.classList.toggle("empty", n === 0);
+      el.classList.remove("bump"); void el.offsetWidth; el.classList.add("bump");
+    }
+
+    let toastTimer;
+    function toast(text) {
+      const t = $("toast");
+      t.textContent = text;
+      t.classList.add("show");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => t.classList.remove("show"), 1800);
+    }
+
+    // Shows the photo; if it is missing or broken, shows the emoji on a soft background.
+    function productMedia(p) {
+      const wrap = document.createElement("div");
+      wrap.className = "media";
+      const fallback = () => {
+        wrap.innerHTML = "";
+        wrap.classList.add("fallback");
+        const e = document.createElement("span");
+        e.className = "emoji";
+        e.textContent = p.emoji || "🛍️";
+        wrap.appendChild(e);
+      };
+      if (p.image) {
+        const img = document.createElement("img");
+        img.src = p.image;
+        img.alt = p.name;
+        img.loading = "lazy";
+        img.onerror = fallback;
+        wrap.appendChild(img);
+      } else {
+        fallback();
+      }
+      return wrap;
+    }
+
+    let allProducts = [], fmt, activeCategory = "All";
+
+    function renderFilters() {
+      const cats = ["All", ...new Set(allProducts.map((p) => p.category).filter(Boolean))];
+      const box = $("filters");
       box.innerHTML = "";
-      for (const p of products) {
-        const el = document.createElement("div");
-        el.className = "card";
-        el.innerHTML = `
-          <div class="emoji">${p.emoji}</div>
-          <h3></h3><p></p>
-          <div class="price">${fmt.format(p.price)}</div>
-          <button>Add to cart</button>`;
-        el.querySelector("h3").textContent = p.name;
-        el.querySelector("p").textContent = p.description;
-        el.querySelector("button").onclick = (e) => {
+      for (const c of cats) {
+        const b = document.createElement("button");
+        b.className = "chip" + (c === activeCategory ? " active" : "");
+        b.textContent = c;
+        b.onclick = () => { activeCategory = c; renderFilters(); renderProducts(); };
+        box.appendChild(b);
+      }
+    }
+
+    function renderProducts() {
+      const box = $("products");
+      box.innerHTML = "";
+      const list = allProducts.filter((p) => activeCategory === "All" || p.category === activeCategory);
+      for (const p of list) {
+        const card = document.createElement("article");
+        card.className = "product";
+        card.appendChild(productMedia(p));
+
+        if (p.badge) {
+          const b = document.createElement("span");
+          b.className = "tag" + (p.badge === "Test" ? " tag-test" : "");
+          b.textContent = p.badge;
+          card.appendChild(b);
+        }
+
+        const body = document.createElement("div");
+        body.className = "product-body";
+        body.innerHTML = `
+          <p class="category"></p>
+          <h3></h3>
+          <p class="desc"></p>
+          <div class="product-foot">
+            <span class="price">${fmt.format(p.price)}</span>
+            <button class="add" aria-label="Add to cart">
+              <span class="add-label">Add</span>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+            </button>
+          </div>`;
+        body.querySelector(".category").textContent = p.category || "";
+        body.querySelector("h3").textContent = p.name;
+        body.querySelector(".desc").textContent = p.description;
+        const btn = body.querySelector(".add");
+        btn.onclick = () => {
           const cart = getCart();
           cart[p.id] = (cart[p.id] || 0) + 1;
           saveCart(cart);
           updateCount();
-          e.target.textContent = "Added ✓";
-          setTimeout(() => (e.target.textContent = "Add to cart"), 900);
+          btn.classList.add("added");
+          btn.querySelector(".add-label").textContent = "Added";
+          setTimeout(() => { btn.classList.remove("added"); btn.querySelector(".add-label").textContent = "Add"; }, 1100);
+          toast(`${p.name} added to your cart`);
         };
-        box.appendChild(el);
+        card.appendChild(body);
+        box.appendChild(card);
       }
     }
+
+    async function load() {
+      const { products, currency } = await fetch("/api/products").then((r) => r.json());
+      allProducts = products;
+      fmt = new Intl.NumberFormat("en-IE", { style: "currency", currency });
+      renderFilters();
+      renderProducts();
+    }
+
     updateCount();
-    load().catch(() => (document.getElementById("products").textContent = "Could not load the products."));
+    load().catch(() => ($("products").innerHTML = '<p class="hint">Could not load the products.</p>'));
   </script>
 </body>
 </html>
