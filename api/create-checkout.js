@@ -1,4 +1,14 @@
-import { calculateTotal, CURRENCY } from "../lib/products.js";
+import { calculateTotal, CURRENCY, products } from "../lib/products.js";
+
+// Builds a readable list for the SumUp Dashboard, e.g. "2x Claro Mug, 1x Tote Bag (order-...)"
+function itemsDescription(items, reference) {
+  const list = items
+    .map(({ id, qty }) => `${Number.parseInt(qty, 10)}x ${products.find((p) => p.id === id).name}`)
+    .join(", ");
+  const suffix = ` (${reference})`;
+  const max = 255 - suffix.length; // keep it short so SumUp accepts it
+  return (list.length > max ? list.slice(0, max - 1) + "…" : list) + suffix;
+}
 
 // Creates a SumUp checkout on the server, where the secret API key stays safe.
 // The browser only receives the checkout id and gives it to the Payment Widget.
@@ -10,9 +20,9 @@ export default async function handler(req, res) {
     return res.status(500).json({ error: "SUMUP_API_KEY or SUMUP_MERCHANT_CODE is missing in the environment variables." });
   }
 
-  let amount;
+  let amount, items;
   try {
-    const items = Array.isArray(req.body?.items) ? req.body.items : [];
+    items = Array.isArray(req.body?.items) ? req.body.items : [];
     if (items.length === 0) throw new Error("The cart is empty");
     amount = calculateTotal(items);
   } catch (e) {
@@ -33,7 +43,7 @@ export default async function handler(req, res) {
       amount,
       currency: CURRENCY,
       merchant_code: SUMUP_MERCHANT_CODE,
-      description: `Test store ${reference}`,
+      description: itemsDescription(items, reference),
       // If the bank's 3D Secure check redirects the customer, they come back here.
       redirect_url: `${origin}/checkout.html?ref=${reference}`
     })
