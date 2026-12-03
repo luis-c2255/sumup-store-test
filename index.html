@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Test Store · SumUp Sandbox</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="sandbox">SANDBOX — test store, no real money is charged</div>
+  <header>
+    <a class="logo" href="/">Test Store</a>
+    <a class="cart-link" href="/checkout.html">Cart (<span id="count">0</span>)</a>
+  </header>
+  <main>
+    <div class="grid" id="products">Loading products…</div>
+  </main>
+
+  <script>
+    const CART_KEY = "sumup-test-cart";
+    const getCart = () => { try { return JSON.parse(localStorage.getItem(CART_KEY)) || {}; } catch { return {}; } };
+    const saveCart = (c) => { try { localStorage.setItem(CART_KEY, JSON.stringify(c)); } catch {} };
+    const updateCount = () => {
+      document.getElementById("count").textContent = Object.values(getCart()).reduce((a, b) => a + b, 0);
+    };
+
+    async function load() {
+      const { products, currency } = await fetch("/api/products").then((r) => r.json());
+      const fmt = new Intl.NumberFormat("en-IE", { style: "currency", currency });
+      const box = document.getElementById("products");
+      box.innerHTML = "";
+      for (const p of products) {
+        const el = document.createElement("div");
+        el.className = "card";
+        el.innerHTML = `
+          <div class="emoji">${p.emoji}</div>
+          <h3></h3><p></p>
+          <div class="price">${fmt.format(p.price)}</div>
+          <button>Add to cart</button>`;
+        el.querySelector("h3").textContent = p.name;
+        el.querySelector("p").textContent = p.description;
+        el.querySelector("button").onclick = (e) => {
+          const cart = getCart();
+          cart[p.id] = (cart[p.id] || 0) + 1;
+          saveCart(cart);
+          updateCount();
+          e.target.textContent = "Added ✓";
+          setTimeout(() => (e.target.textContent = "Add to cart"), 900);
+        };
+        box.appendChild(el);
+      }
+    }
+    updateCount();
+    load().catch(() => (document.getElementById("products").textContent = "Could not load the products."));
+  </script>
+</body>
+</html>

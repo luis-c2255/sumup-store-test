@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Checkout · Test Store</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="https://gateway.sumup.com/gateway/ecom/card/v2/sdk.js"></script>
+</head>
+<body>
+  <div class="sandbox">SANDBOX — test store, no real money is charged</div>
+  <header>
+    <a class="logo" href="/">Test Store</a>
+    <a class="cart-link" href="/">← Keep shopping</a>
+  </header>
+  <main>
+    <div id="message"></div>
+
+    <div class="panel" id="cart-panel">
+      <h2 style="margin-top:0">Your cart</h2>
+      <div id="cart"></div>
+      <div class="total" id="total"></div>
+      <div style="text-align:right;margin-top:14px">
+        <button id="pay">Go to payment</button>
+      </div>
+    </div>
+
+    <div class="panel" id="pay-panel" hidden>
+      <h2 style="margin-top:0">Payment</h2>
+      <div id="sumup-card"></div>
+    </div>
+
+    <div class="panel hint">
+      <strong>Test cards</strong> (any future expiry date, any 3-digit CVV, any name):<br>
+      ✅ Successful payment: <code>4200 0000 0000 0091</code><br>
+      🔐 With a 3D Secure check: <code>4200 0000 0000 0042</code><br>
+      ❌ Failed payment: buy only the <em>FAIL TEST</em> product (total 11.00 €)
+    </div>
+
+    <details class="panel">
+      <summary>Technical log (useful for learning)</summary>
+      <pre id="log"></pre>
+    </details>
+  </main>
+
+  <script>
+    const CART_KEY = "sumup-test-cart";
+    const getCart = () => { try { return JSON.parse(localStorage.getItem(CART_KEY)) || {}; } catch { return {}; } };
+    const saveCart = (c) => { try { localStorage.setItem(CART_KEY, JSON.stringify(c)); } catch {} };
+    const $ = (id) => document.getElementById(id);
+    let fmt, products = [], currentCheckoutId = null;
+
+    function log(label, data) {
+      $("log").textContent += `[${new Date().toLocaleTimeString()}] ${label}\n${data ? JSON.stringify(data, null, 2) + "\n" : ""}\n`;
+    }
+    function message(text, kind) {
+      $("message").innerHTML = text ? `<div class="msg ${kind}"></div>` : "";
+      if (text) $("message").firstChild.textContent = text;
+    }
+
+    function renderCart() {
+      const cart = getCart();
+      const box = $("cart");
+      box.innerHTML = "";
+      let total = 0;
+      for (const [id, qty] of Object.entries(cart)) {
+        const p = products.find((x) => x.id === id);
+        if (!p) continue;
+        total += p.price * qty;
+        const row = document.createElement("div");
+        row.className = "row";
+        row.innerHTML = `<span>${p.emoji} <span class="name"></span></span>
+          <span class="qty"><button class="secondary" data-d="-1">−</button><b>${qty}</b><button class="secondary" data-d="1">+</button></span>
+          <span class="price">${fmt.format(p.price * qty)}</span>`;
+        row.querySelector(".name").textContent = p.name;
+        row.querySelectorAll("button").forEach((b) => (b.onclick = () => {
+          const c = getCart();
+          c[id] = (c[id] || 0) + Number(b.dataset.d);
+          if (c[id] <= 0) delete c[id];
+          saveCart(c);
+          renderCart();
+        }));
+        box.appendChild(row);
+      }
+      if (!box.children.length) box.innerHTML = '<p class="hint">Your cart is empty.</p>';
+      $("total").textContent = "Total: " + fmt.format(total);
+      $("pay").disabled = total === 0;
+    }
+
+    async function checkStatus(params) {
+      message("Checking the payment with SumUp…", "info");
+      const r = await fetch("/api/checkout-status?" + new URLSearchParams(params));
+      const data = await r.json();
+      log("Real status (from the server)", data);
+      if (data.status === "PAID") {
+        message(`✅ Payment confirmed (${fmt.format(data.amount)}). Reference: ${data.reference}`, "ok");
+        saveCart({});
+        $("cart-panel").hidden = true;
+        $("pay-panel").hidden = true;
+      } else if (data.status === "FAILED") {
+        message("❌ The payment failed. You can try again with a different card.", "bad");
+      } else {
+        message(`Payment status: ${data.status || "unknown"}`, "info");
+      }
+      return data;
+    }
+
+    $("pay").onclick = async () => {
+      $("pay").disabled = true;
+      message("Creating the checkout…", "info");
+      const items = Object.entries(getCart()).map(([id, qty]) => ({ id, qty }));
+      const r = await fetch("/api/create-checkout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ items })
+      });
+      const data = await r.json();
+      log("Checkout created", data);
+      if (!r.ok) {
+        message("Error: " + (data.error || "could not create the checkout"), "bad");
+        $("pay").disabled = false;
+        return;
+      }
+      currentCheckoutId = data.checkoutId;
+      message("", "");
+      $("pay-panel").hidden = false;
+      $("sumup-card").innerHTML = "";
+
+      SumUpCard.mount({
+        id: "sumup-card",
+        checkoutId: data.checkoutId,
+        locale: "en-GB",
+        onResponse: async (type, body) => {
+          log("Widget: " + type, body);
+          if (type === "success" || type === "fail") {
+            // "success" from the widget doesn't guarantee the payment: confirm on the server.
+            await checkStatus({ id: currentCheckoutId });
+            $("pay").disabled = false;
+          } else if (type === "error") {
+            message("Error during payment. Check the technical log.", "bad");
+            $("pay").disabled = false;
+          }
+        }
+      });
+      $("pay-panel").scrollIntoView({ behavior: "smooth" });
+    };
+
+    (async () => {
+      const res = await fetch("/api/products").then((r) => r.json());
+      products = res.products;
+      fmt = new Intl.NumberFormat("en-IE", { style: "currency", currency: res.currency });
+      renderCart();
+      // Return after a 3D Secure redirect
+      const ref = new URLSearchParams(location.search).get("ref");
+      if (ref) await checkStatus({ ref });
+    })();
+  </script>
+</body>
+</html>
